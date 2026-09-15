@@ -1,0 +1,320 @@
+{
+  "name": "12 - Select Slot and Create Booking",
+  "nodes": [
+    {
+      "id": "t",
+      "name": "When Executed by Another Workflow",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "inputSource": "passthrough"
+      }
+    },
+    {
+      "id": "v",
+      "name": "Validate Slot Choice",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const r=$json,s=r.conversation_state,c=typeof s?.context_json==='string'?JSON.parse(s.context_json||'{}'):(s?.context_json||{}),n=Number(String(r.text??'').trim()),slot=c.slots?.[n-1];\nif(!r.phone||s?.stage!=='awaiting_slot'||!slot)return [{json:{valid:false,reply:'رقم الموعد غير صحيح أو انتهت جلسة الحجز. أرسل حجز للبدء من جديد.'}}];\nreturn [{json:{valid:true,patient_phone:r.phone,service_id:slot.service_id,service_name_ar:c.service_name_ar||slot.service_name_ar||slot.service_id,doctor_id:slot.doctor_id,doctor_name:slot.doctor_name||slot.doctor_id,start_at:slot.start_at,end_at:slot.end_at}}];"
+      }
+    },
+    {
+      "id": "i",
+      "name": "Slot Choice Is Valid",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        480,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "c",
+      "name": "Create Appointment Safely",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        720,
+        -80
+      ],
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "YNE4AcuMP5UudZoY",
+          "mode": "list",
+          "cachedResultName": "04 - Create Appointment"
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      }
+    },
+    {
+      "id": "e",
+      "name": "Return Invalid Slot",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        100
+      ],
+      "parameters": {
+        "jsCode": "return [{json:{booking_created:false,reply:$json.reply}}];"
+      }
+    },
+    {
+      "id": "booking-created-if",
+      "name": "Booking Was Created",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        960,
+        -120
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.booking_created }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "complete-state",
+      "name": "Prepare Completed Booking State",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        -220
+      ],
+      "parameters": {
+        "jsCode": "const source=$('Create Appointment Safely').first().json;\nconst now=new Date();\nreturn [{json:{phone:$('When Executed by Another Workflow').first().json.phone,stage:'main_menu',context_json:JSON.stringify({last_appointment_id:source.appointment_id,completed_at:now.toISOString()}),human_handoff:false,expires_at:null,updated_at:now.toISOString()}}];"
+      }
+    },
+    {
+      "id": "save-complete",
+      "name": "Save Completed Booking State",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1440,
+        -220
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "upsert",
+        "dataTableId": {
+          "__rl": true,
+          "value": "azHVrl75dsESFmzv",
+          "mode": "list",
+          "cachedResultName": "clinic_conversation_state"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "phone",
+              "condition": "eq",
+              "keyValue": "={{ $json.phone }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "phone": "={{ $json.phone }}",
+            "stage": "={{ $json.stage }}",
+            "context_json": "={{ $json.context_json }}",
+            "human_handoff": "={{ $json.human_handoff }}",
+            "expires_at": "={{ $json.expires_at }}",
+            "updated_at": "={{ $json.updated_at }}"
+          },
+          "schema": [
+            {
+              "id": "phone",
+              "displayName": "phone",
+              "type": "string"
+            },
+            {
+              "id": "stage",
+              "displayName": "stage",
+              "type": "string"
+            },
+            {
+              "id": "context_json",
+              "displayName": "context_json",
+              "type": "string"
+            },
+            {
+              "id": "human_handoff",
+              "displayName": "human_handoff",
+              "type": "boolean"
+            },
+            {
+              "id": "expires_at",
+              "displayName": "expires_at",
+              "type": "date"
+            },
+            {
+              "id": "updated_at",
+              "displayName": "updated_at",
+              "type": "date"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "return-booking-result",
+      "name": "Return Booking Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1680,
+        -120
+      ],
+      "parameters": {
+        "jsCode": "return [{json:$('Create Appointment Safely').first().json}];"
+      }
+    }
+  ],
+  "connections": {
+    "When Executed by Another Workflow": {
+      "main": [
+        [
+          {
+            "node": "Validate Slot Choice",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Slot Choice": {
+      "main": [
+        [
+          {
+            "node": "Slot Choice Is Valid",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Slot Choice Is Valid": {
+      "main": [
+        [
+          {
+            "node": "Create Appointment Safely",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Invalid Slot",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Appointment Safely": {
+      "main": [
+        [
+          {
+            "node": "Booking Was Created",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Booking Was Created": {
+      "main": [
+        [
+          {
+            "node": "Prepare Completed Booking State",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Booking Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Completed Booking State": {
+      "main": [
+        [
+          {
+            "node": "Save Completed Booking State",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Completed Booking State": {
+      "main": [
+        [
+          {
+            "node": "Return Booking Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "saveManualExecutions": true,
+    "saveDataErrorExecution": "all",
+    "executionOrder": "v1"
+  }
+}

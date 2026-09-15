@@ -1,0 +1,381 @@
+{
+  "name": "04 - Create Appointment",
+  "nodes": [
+    {
+      "id": "1b0d60a0-4b7b-4dda-b8f3-cd0d8c1e59c5",
+      "name": "When Executed by Another Workflow",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "inputSource": "passthrough"
+      }
+    },
+    {
+      "id": "1c2b1ec9-74d0-42c5-b4d7-3efc8783fa36",
+      "name": "Get Existing Appointments",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "value": "l6WLRylVs48ooPu7",
+          "mode": "list",
+          "cachedResultName": "clinic_appointments"
+        },
+        "returnAll": true
+      }
+    },
+    {
+      "id": "c4e729e5-a2de-452c-a0de-3ac169493363",
+      "name": "Validate Slot and Prepare Booking",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const request=$('When Executed by Another Workflow').first().json;\nfor (const key of ['patient_phone','service_id','doctor_id','start_at','end_at']) if (!request[key]) throw new Error(`Missing required field: ${key}`);\nconst start=new Date(request.start_at); const end=new Date(request.end_at);\nif (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end<=start) throw new Error('Invalid appointment time range');\nif(start<=new Date()) return [{json:{can_book:false,reason:'past_slot',reply:'هذا الوقت مضى. اختر موعدًا قادمًا.'}}];\nconst existing=$input.all().map(i=>i.json).filter(a=>['pending','confirmed'].includes(a.status));\nconst conflict=existing.find(a=>a.doctor_id===request.doctor_id && new Date(a.start_at)<end && new Date(a.end_at)>start);\nif (conflict) return [{json:{can_book:false,reply:'هذا الموعد لم يعد متاحًا. يرجى اختيار موعد آخر.',conflict_appointment_id:conflict.appointment_id}}];\nconst appointment_id=`appt-${Date.now()}-${Math.random().toString(36).slice(2,8)}`;\nreturn [{json:{can_book:true,appointment_id,patient_phone:request.patient_phone,service_id:request.service_id,service_name_ar:request.service_name_ar||request.service_id,doctor_id:request.doctor_id,doctor_name:request.doctor_name||request.doctor_id,start_at:request.start_at,end_at:request.end_at,status:'confirmed',reminder_sent:false,created_at:new Date().toISOString()}}];"
+      }
+    },
+    {
+      "id": "c1520cab-53be-458c-9c49-5bfad71e588e",
+      "name": "Slot Is Still Available",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        720,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "db903f7e-ce99-46df-acf8-cc36b618eb2f",
+              "leftValue": "={{ $json.can_book }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "d89d4d31-d4b5-4175-bc75-d2185304b9b8",
+      "name": "Insert Confirmed Appointment",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        980,
+        -100
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "insert",
+        "dataTableId": {
+          "__rl": true,
+          "value": "l6WLRylVs48ooPu7",
+          "mode": "list",
+          "cachedResultName": "clinic_appointments"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "appointment_id": "={ $('Validate Slot and Prepare Booking').first().json.appointment_id }",
+            "patient_phone": "={ $('Validate Slot and Prepare Booking').first().json.patient_phone }",
+            "service_id": "={ $('Validate Slot and Prepare Booking').first().json.service_id }",
+            "doctor_id": "={ $('Validate Slot and Prepare Booking').first().json.doctor_id }",
+            "start_at": "={ $('Validate Slot and Prepare Booking').first().json.start_at }",
+            "end_at": "={ $('Validate Slot and Prepare Booking').first().json.end_at }",
+            "status": "={ $('Validate Slot and Prepare Booking').first().json.status }",
+            "reminder_sent": "={ $('Validate Slot and Prepare Booking').first().json.reminder_sent }",
+            "created_at": "={ $('Validate Slot and Prepare Booking').first().json.created_at }"
+          },
+          "schema": [
+            {
+              "id": "appointment_id",
+              "displayName": "appointment_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "patient_phone",
+              "displayName": "patient_phone",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "service_id",
+              "displayName": "service_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "doctor_id",
+              "displayName": "doctor_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "start_at",
+              "displayName": "start_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "date",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "end_at",
+              "displayName": "end_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "date",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "reminder_sent",
+              "displayName": "reminder_sent",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "boolean",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "created_at",
+              "displayName": "created_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "date",
+              "canBeUsedToMatch": true
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "c9c9ee0c-4afe-4667-bd1f-03ee85bdc3a4",
+      "name": "Format Booking Confirmation",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1240,
+        -100
+      ],
+      "parameters": {
+        "jsCode": "const source=$('Validate Slot and Prepare Booking').first().json;\nconst start=new Date(source.start_at);\nif(Number.isNaN(start.getTime()))throw new Error('Invalid confirmation date');\nconst date=new Intl.DateTimeFormat('ar-SA-u-ca-gregory-nu-latn',{timeZone:'Asia/Riyadh',weekday:'long',year:'numeric',month:'2-digit',day:'2-digit'}).format(start);\nconst time=new Intl.DateTimeFormat('ar-SA-u-ca-gregory-nu-latn',{timeZone:'Asia/Riyadh',hour:'2-digit',minute:'2-digit',hour12:false}).format(start);\nconst reply=['*تم تأكيد موعدك*','',`رقم الحجز: ${source.appointment_id}`,`الخدمة: ${source.service_name_ar}`,`الطبيب: ${source.doctor_name}`,`التاريخ: ${date}`,`الوقت: ${time}`,'','الحالة: مؤكد ✓','','للتعديل أو الإلغاء، أرسل رقم الحجز.'].join('\\n');\nreturn [{json:{booking_created:true,appointment_id:source.appointment_id,status:'confirmed',service_id:source.service_id,doctor_id:source.doctor_id,start_at:source.start_at,end_at:source.end_at,reply}}];"
+      }
+    },
+    {
+      "id": "4a7a5d2c-776d-4617-b3f8-c1436502907d",
+      "name": "Format Slot Conflict",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        980,
+        120
+      ],
+      "parameters": {
+        "jsCode": "return [{json:{booking_created:false,reply:$json.reply||'تعذر إنشاء الحجز. اختر موعدًا آخر.'}}];"
+      }
+    },
+    {
+      "id": "e9a21e63-c7f9-445d-9323-512ea5809ae9",
+      "name": "Reserve Slot Atomically",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        960,
+        -180
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://clinic-n8n-test-slot-lock:3000/reserve",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ { doctor_id: $('Validate Slot and Prepare Booking').first().json.doctor_id, start_at: $('Validate Slot and Prepare Booking').first().json.start_at, end_at: $('Validate Slot and Prepare Booking').first().json.end_at, appointment_id: $('Validate Slot and Prepare Booking').first().json.appointment_id } }}",
+        "options": {
+          "timeout": 5000
+        }
+      }
+    },
+    {
+      "id": "d36f7c0c-29b1-4c42-9f74-7188db44855f",
+      "name": "Slot Was Reserved",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1180,
+        -180
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.reserved }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "When Executed by Another Workflow": {
+      "main": [
+        [
+          {
+            "node": "Get Existing Appointments",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Existing Appointments": {
+      "main": [
+        [
+          {
+            "node": "Validate Slot and Prepare Booking",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Slot and Prepare Booking": {
+      "main": [
+        [
+          {
+            "node": "Slot Is Still Available",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Slot Is Still Available": {
+      "main": [
+        [
+          {
+            "node": "Reserve Slot Atomically",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format Slot Conflict",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Insert Confirmed Appointment": {
+      "main": [
+        [
+          {
+            "node": "Format Booking Confirmation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reserve Slot Atomically": {
+      "main": [
+        [
+          {
+            "node": "Slot Was Reserved",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Slot Was Reserved": {
+      "main": [
+        [
+          {
+            "node": "Insert Confirmed Appointment",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format Slot Conflict",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "saveManualExecutions": true,
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "none",
+    "executionOrder": "v1"
+  }
+}

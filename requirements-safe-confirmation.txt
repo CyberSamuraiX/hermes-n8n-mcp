@@ -1,0 +1,2 @@
+# IANA timezone database for zoneinfo on Windows.
+tzdata==2026.4
