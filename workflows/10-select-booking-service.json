@@ -1,0 +1,288 @@
+{
+  "name": "10 - Select Booking Service",
+  "nodes": [
+    {
+      "id": "5e5af582-55e5-468d-afee-b8221e37042f",
+      "name": "When Executed by Another Workflow",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "inputSource": "passthrough"
+      }
+    },
+    {
+      "id": "c704bbb9-e9b4-426c-926e-c51f40562162",
+      "name": "Get Active Services",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "value": "rbgknAAGjxYh5mKx",
+          "mode": "list",
+          "cachedResultName": "clinic_services"
+        },
+        "returnAll": true,
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "active",
+              "condition": "eq",
+              "keyValue": true
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "a3e75dd7-edfb-4b40-910c-399b2f6b25be",
+      "name": "Validate Service Choice",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        500,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const request=$('When Executed by Another Workflow').first().json;\nconst state=request.conversation_state;\nconst services=$input.all().map(i=>i.json).filter(s=>s.active!==false);\nconst context=typeof state?.context_json==='string' ? JSON.parse(state.context_json||'{}') : (state?.context_json||{});\nconst choice=Number(String(request.text??'').trim());\nconst selected=context.booking_options?.find(o=>Number(o.number)===choice);\nconst service=selected && services.find(s=>s.service_id===selected.service_id);\nif(!request.phone || state?.stage!=='awaiting_service' || !service) return [{json:{valid:false,reply:'اختيار الخدمة غير صحيح أو انتهت جلسة الحجز. أرسل حجز للبدء من جديد.'}}];\nconst now=new Date();\nconst nextContext={...context,service_id:service.service_id,service_name_ar:service.name_ar,duration_minutes:service.duration_minutes,selected_at:now.toISOString()};\nreturn [{json:{valid:true,phone:request.phone,stage:'awaiting_date',context_json:JSON.stringify(nextContext),human_handoff:false,expires_at:new Date(now.getTime()+30*60*1000).toISOString(),updated_at:now.toISOString(),reply:`تم اختيار: ${service.name_ar}.\\n\\nمتى يناسبك الموعد؟ اكتب مثلًا: الأحد القادم، بعد غد، أو 20/9.`}}];"
+      }
+    },
+    {
+      "id": "e4bf9b4a-7ed1-4b32-95b2-64790cd448c1",
+      "name": "Service Choice Is Valid",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        740,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "fe6b88c0-bf8e-4ddd-a9d8-a946a4f574c5",
+      "name": "Save Selected Service",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1000,
+        -90
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "upsert",
+        "dataTableId": {
+          "__rl": true,
+          "value": "azHVrl75dsESFmzv",
+          "mode": "list",
+          "cachedResultName": "clinic_conversation_state"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "phone",
+              "condition": "eq",
+              "keyValue": "={{ $json.phone }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "phone": "={{ $json.phone }}",
+            "stage": "={{ $json.stage }}",
+            "context_json": "={{ $json.context_json }}",
+            "human_handoff": "={{ $json.human_handoff }}",
+            "expires_at": "={{ $json.expires_at }}",
+            "updated_at": "={{ $json.updated_at }}"
+          },
+          "schema": [
+            {
+              "id": "phone",
+              "displayName": "phone",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "stage",
+              "displayName": "stage",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "context_json",
+              "displayName": "context_json",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "human_handoff",
+              "displayName": "human_handoff",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "boolean",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "expires_at",
+              "displayName": "expires_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "date",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "updated_at",
+              "displayName": "updated_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "date",
+              "canBeUsedToMatch": true
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "4966febf-b3b0-4ca6-b57c-9c5028579500",
+      "name": "Return Date Prompt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1260,
+        -90
+      ],
+      "parameters": {
+        "jsCode": "const source=$('Validate Service Choice').first().json; return [{json:{intent:'booking_service',stage:source.stage,reply:source.reply}}];"
+      }
+    },
+    {
+      "id": "405d20a6-e6b4-4dd5-91d1-2878d611ef50",
+      "name": "Return Invalid Choice",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1000,
+        120
+      ],
+      "parameters": {
+        "jsCode": "return [{json:{intent:'booking_service',valid:false,reply:$json.reply}}];"
+      }
+    }
+  ],
+  "connections": {
+    "When Executed by Another Workflow": {
+      "main": [
+        [
+          {
+            "node": "Get Active Services",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Active Services": {
+      "main": [
+        [
+          {
+            "node": "Validate Service Choice",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Service Choice": {
+      "main": [
+        [
+          {
+            "node": "Service Choice Is Valid",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Service Choice Is Valid": {
+      "main": [
+        [
+          {
+            "node": "Save Selected Service",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Invalid Choice",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Selected Service": {
+      "main": [
+        [
+          {
+            "node": "Return Date Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "saveManualExecutions": true,
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "none",
+    "executionOrder": "v1"
+  }
+}

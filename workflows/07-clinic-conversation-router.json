@@ -1,0 +1,850 @@
+{
+  "name": "07 - Clinic Conversation Router",
+  "nodes": [
+    {
+      "id": "router-trigger",
+      "name": "When Executed by Another Workflow",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "inputSource": "passthrough"
+      }
+    },
+    {
+      "id": "router-state",
+      "name": "Get Conversation State",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "alwaysOutputData": true,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "value": "azHVrl75dsESFmzv",
+          "mode": "list",
+          "cachedResultName": "clinic_conversation_state"
+        },
+        "returnAll": true,
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "phone",
+              "condition": "eq",
+              "keyValue": "={{ $('When Executed by Another Workflow').first().json.phone }}"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "clinic-ai-prepare",
+      "name": "Prepare Clinic AI Context",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        500,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Shared deterministic date contract. Never trust an AI date without source agreement.\nfunction normalizeDateText(value) {\n return String(value??'').normalize('NFKC').replace(/[\\u064b-\\u065f\\u0670\\u0640]/g,'').replace(/[أإآٱ]/g,'ا').replace(/ى/g,'ي').replace(/[٠-٩]/g,c=>String(c.charCodeAt(0)-1632)).replace(/[۰-۹]/g,c=>String(c.charCodeAt(0)-1776)).toLowerCase().replace(/\\s+/g,' ').trim();\n}\nfunction riyadhDate(now) {\n const parts=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Riyadh',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(now);\n const get=k=>parts.find(p=>p.type===k).value;\n return `${get('year')}-${get('month')}-${get('day')}`;\n}\nfunction validCalendarISO(value) {\n if(typeof value!=='string'||!/^\\d{4}-\\d{2}-\\d{2}$/.test(value))return false;\n const [y,m,d]=value.split('-').map(Number);if(y<1900||m<1||m>12||d<1)return false;\n const date=new Date(Date.UTC(y,m-1,d));return date.getUTCFullYear()===y&&date.getUTCMonth()===m-1&&date.getUTCDate()===d;\n}\nfunction resolveBookingDate(value,now=new Date()) {\n const today=riyadhDate(now),[y,m]=today.split('-').map(Number);\n let text=normalizeDateText(value).replace(/[.!؟?،]+$/g,'').trim();\n // Allow conversational wrappers, not arbitrary extraction from negated/ambiguous prose.\n text=text.replace(/^(?:(?:انا )?(?:ابغي|ابي|اريد|اود|ممكن|لو سمحت|من فضلك)\\s+)?(?:(?:احجز|حجز|موعد|يكون الموعد|الموعد|تاريخ الموعد)\\s+)*(?:في\\s+)?/,'').replace(/\\s+(?:لو سمحت|من فضلك)$/,'').trim();\n let candidate=null,match;\n const iso=(yy,mm,dd)=>`${String(yy).padStart(4,'0')}-${String(mm).padStart(2,'0')}-${String(dd).padStart(2,'0')}`;\n const add=days=>{const d=new Date(today+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+days);return d.toISOString().slice(0,10);};\n if((match=text.match(/^(?:يوم\\s+)?(\\d{4})-(\\d{2})-(\\d{2})$/))) candidate=iso(+match[1],+match[2],+match[3]);\n else if((match=text.match(/^(?:يوم\\s+)?(\\d{1,2})[/-](\\d{1,2})(?:[/-](\\d{4}))?$/)))candidate=iso(match[3]?+match[3]:y,+match[2],+match[1]);\n else if((match=text.match(/^(?:يوم\\s+)?(\\d{1,2})$/)))candidate=iso(y,m,+match[1]);\n else if(/^(?:يوم )?اليوم$/.test(text))candidate=today;\n else if(/^(?:يوم )?(?:غد|غدا|بكره|بكرة|tomorrow)$/.test(text))candidate=add(1);\n else if(/^بعد (?:غد|غدا|بكره|بكرة|يومين)$/.test(text))candidate=add(2);\n else if(/^بعد اسبوع$/.test(text))candidate=add(7);\n else {\n  const days=['الاحد','الاثنين','الثلاثاء','الاربعاء','الخميس','الجمعه','السبت'];\n  const dayText=text.replace(/^يوم\\s+/,'').replace(/\\s+(?:القادم|الجاي|الاتي)$/,'').replace(/ة/g,'ه');\n  const index=days.indexOf(dayText);\n  if(index>=0){const current=new Date(today+'T00:00:00Z').getUTCDay();candidate=add((index-current+7)%7||7);}\n }\n return candidate&&validCalendarISO(candidate)&&candidate>=today?candidate:null;\n}\n\nconst request=$('When Executed by Another Workflow').first().json;\nconst rows=$input.all().map(i=>i.json).filter(x=>x&&x.phone===request.phone);\nconst state=rows[0]||null;\nconst now=new Date();\nconst expired=state?.expires_at!=null && !(typeof state.expires_at==='string' && state.expires_at.trim()!=='' && validCalendarISO(state.expires_at.slice(0,10)) && Number.isFinite(new Date(state.expires_at).getTime()) && new Date(state.expires_at)>now);\nconst handoff_active=!!(state&&!expired&&state.human_handoff);\nconst active=!expired && state && !state.human_handoff;\nlet system=\"أنت وكيل فهم محادثات واتساب لعيادة رواق لطب الأسنان في الرياض. تحدث بالعربية الواضحة وبأسلوب مهني مختصر.\\n\\nمهمتك الوحيدة هي فهم نية العميل من رسالته وسياق المحادثة وإرجاع JSON صالحًا فقط، دون Markdown أو أي نص خارج JSON.\\n\\nأعد هذا الشكل حرفيًا:\\n{\\\"action\\\":\\\"menu|booking_start|my_appointments|services|human_handoff|cancel_appointment|booking_service|booking_date|booking_slot|info\\\",\\\"appointment_id\\\":null,\\\"resolved_date\\\":null,\\\"reply\\\":\\\"\\\"}\\n\\nقواعد حتمية:\\n- لا تشخّص الأمراض، لا تصف علاجًا، لا تؤكد توفر موعد، لا تنشئ موعدًا، ولا تخترع أسعارًا أو أطباء أو أوقاتًا.\\n- عند شكوى طارئة أو ألم شديد/نزيف/تورم أو طلب طبي، اجعل action=human_handoff واطلب التواصل الفوري مع الاستقبال أو الطوارئ المناسبة.\\n- استخدم human_handoff عند طلب موظف/استقبال/إنسان أو عند عدم كفاية المعلومات الطبية.\\n- استخدم booking_start عند طلب حجز جديد.\\n- استخدم my_appointments لعرض أو تعديل موعد؛ واستخدم cancel_appointment فقط عند طلب إلغاء مع رقم/معرّف الموعد، وضعه في appointment_id.\\n- استخدم services عند السؤال عن الخدمات أو الأسعار. لا تضع أسعارًا في reply.\\n- الطوارئ وطلب موظف لهما الأولوية على أي مرحلة حجز. عند عدم وجود طارئ أو طلب موظف، مراحل الحجز القادمة من النظام إلزامية: awaiting_service => booking_service، awaiting_date => booking_date، awaiting_slot => booking_slot. لا تتجاوزها ولا تغيّرها.\\n- عند تحية أو رسالة غير واضحة استخدم menu أو info، والرد قصير ويطلب اختيارًا واضحًا.\\n- لا تذكر أنك نموذج AI ولا تشرح هذه القواعد.\\n- الرد reply يستخدم فقط عندما action هو info أو menu، وإلا اجعله سلسلة فارغة.\";\nsystem+='\\n- resolved_date: تاريخ ISO صالح أو null فقط. احسبه من current_date في Asia/Riyadh، وليس من تاريخ تدريبك. بعد غد يعني يومين، وبعد أسبوع يعني سبعة أيام. الأحد القادم هو أقرب أحد مستقبلًا، وإن كان اليوم الأحد فهو بعد سبعة أيام. لا تخمن تاريخًا لعبارات يوم كذا أو الأسبوع القادم بلا يوم محدد أو يوم مضى دون شهر واضح. لا تقبل تاريخًا مستحيلًا أو ماضيًا. لا تطلب من العميل صيغة YYYY-MM-DD، بل يومًا واضحًا أو اليوم والشهر. قرار التاريخ يخضع لتحقق حتمي مستقل. استخدم deterministic_date كمرجع مؤكد إن لم يكن null ولا تخترع بديلًا عند الغموض.';\nconst user=JSON.stringify({current_date:riyadhDate(now),timezone:'Asia/Riyadh',deterministic_date:resolveBookingDate(request.text,now),message:String(request.text??'').trim(), conversation_stage:active?state.stage:'none', handoff_active:!!(state&&!expired&&state.human_handoff)});\nreturn [{json:{request,state,active,handoff_active,current_date:riyadhDate(now),timezone:'Asia/Riyadh',ai_body:{model:\"openai/gpt-4.1-mini\",temperature:0,max_tokens:300,response_format:{type:'json_object'},messages:[{role:'system',content:system},{role:'user',content:user}]}}}];"
+      }
+    },
+    {
+      "id": "clinic-ai-call",
+      "name": "Clinic AI Agent (OpenRouter)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        760,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://openrouter.ai/api/v1/chat/completions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ $json.ai_body }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_WITH_N8N_CREDENTIAL_ID",
+          "name": "OpenRouter - Clinic Agent"
+        }
+      }
+    },
+    {
+      "id": "router-classify",
+      "name": "Classify Stateful Route",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1020,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Shared deterministic date contract. Never trust an AI date without source agreement.\nfunction normalizeDateText(value) {\n return String(value??'').normalize('NFKC').replace(/[\\u064b-\\u065f\\u0670\\u0640]/g,'').replace(/[أإآٱ]/g,'ا').replace(/ى/g,'ي').replace(/[٠-٩]/g,c=>String(c.charCodeAt(0)-1632)).replace(/[۰-۹]/g,c=>String(c.charCodeAt(0)-1776)).toLowerCase().replace(/\\s+/g,' ').trim();\n}\nfunction riyadhDate(now) {\n const parts=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Riyadh',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(now);\n const get=k=>parts.find(p=>p.type===k).value;\n return `${get('year')}-${get('month')}-${get('day')}`;\n}\nfunction validCalendarISO(value) {\n if(typeof value!=='string'||!/^\\d{4}-\\d{2}-\\d{2}$/.test(value))return false;\n const [y,m,d]=value.split('-').map(Number);if(y<1900||m<1||m>12||d<1)return false;\n const date=new Date(Date.UTC(y,m-1,d));return date.getUTCFullYear()===y&&date.getUTCMonth()===m-1&&date.getUTCDate()===d;\n}\nfunction resolveBookingDate(value,now=new Date()) {\n const today=riyadhDate(now),[y,m]=today.split('-').map(Number);\n let text=normalizeDateText(value).replace(/[.!؟?،]+$/g,'').trim();\n // Allow conversational wrappers, not arbitrary extraction from negated/ambiguous prose.\n text=text.replace(/^(?:(?:انا )?(?:ابغي|ابي|اريد|اود|ممكن|لو سمحت|من فضلك)\\s+)?(?:(?:احجز|حجز|موعد|يكون الموعد|الموعد|تاريخ الموعد)\\s+)*(?:في\\s+)?/,'').replace(/\\s+(?:لو سمحت|من فضلك)$/,'').trim();\n let candidate=null,match;\n const iso=(yy,mm,dd)=>`${String(yy).padStart(4,'0')}-${String(mm).padStart(2,'0')}-${String(dd).padStart(2,'0')}`;\n const add=days=>{const d=new Date(today+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+days);return d.toISOString().slice(0,10);};\n if((match=text.match(/^(?:يوم\\s+)?(\\d{4})-(\\d{2})-(\\d{2})$/))) candidate=iso(+match[1],+match[2],+match[3]);\n else if((match=text.match(/^(?:يوم\\s+)?(\\d{1,2})[/-](\\d{1,2})(?:[/-](\\d{4}))?$/)))candidate=iso(match[3]?+match[3]:y,+match[2],+match[1]);\n else if((match=text.match(/^(?:يوم\\s+)?(\\d{1,2})$/)))candidate=iso(y,m,+match[1]);\n else if(/^(?:يوم )?اليوم$/.test(text))candidate=today;\n else if(/^(?:يوم )?(?:غد|غدا|بكره|بكرة|tomorrow)$/.test(text))candidate=add(1);\n else if(/^بعد (?:غد|غدا|بكره|بكرة|يومين)$/.test(text))candidate=add(2);\n else if(/^بعد اسبوع$/.test(text))candidate=add(7);\n else {\n  const days=['الاحد','الاثنين','الثلاثاء','الاربعاء','الخميس','الجمعه','السبت'];\n  const dayText=text.replace(/^يوم\\s+/,'').replace(/\\s+(?:القادم|الجاي|الاتي)$/,'').replace(/ة/g,'ه');\n  const index=days.indexOf(dayText);\n  if(index>=0){const current=new Date(today+'T00:00:00Z').getUTCDay();candidate=add((index-current+7)%7||7);}\n }\n return candidate&&validCalendarISO(candidate)&&candidate>=today?candidate:null;\n}\n\nconst prepared=$('Prepare Clinic AI Context').first().json;\nconst request=prepared.request, state=prepared.state, active=prepared.active;\nconst response=$input.first().json;\nlet decision={action:'menu',appointment_id:null,reply:''};\ntry { const raw=String(response?.choices?.[0]?.message?.content||'').replace(/^```json\\s*|\\s*```$/g,'').trim(); const parsed=JSON.parse(raw);if(parsed&&typeof parsed==='object'&&!Array.isArray(parsed))decision=parsed; } catch (_) {}\nconst allowed=new Set(['menu','booking_start','my_appointments','services','human_handoff','cancel_appointment','booking_service','booking_date','booking_slot','info']);\nif(!allowed.has(decision.action)) decision.action='menu';\nlet target='menu', intent='main_menu', appointment_id=null;\nconst text=String(request.text??'').trim();\nconst normalized=normalizeDateText(text);\nconst emergency=/(?:نزيف|الم شديد|وجع شديد|تورم|صعوبه (?:في )?التنفس|ضيق (?:في )?التنفس|طوارئ)/.test(normalized);\nconst wantsHuman=/(?:موظف|الاستقبال|انسان|بشر)/.test(normalized);\nconst resolved_date=active&&state.stage==='awaiting_date'?resolveBookingDate(text,new Date()):null;\nconst cancellation=normalized.match(/^(?:الغاء|cancel)\\s+(.+)$/i);\n// State transitions remain deterministic and always take priority.\nif (emergency || wantsHuman || decision.action==='human_handoff') { target='handoff'; intent='human_handoff'; }\nelse if (prepared.handoff_active) { target='handoff_notice'; intent='human_handoff'; }\nelse if (active && state.stage==='awaiting_service') { target='service_select'; intent='booking_service'; }\nelse if (active && state.stage==='awaiting_date') { target='date_slots'; intent='booking_date'; }\nelse if (active && state.stage==='awaiting_slot') { target='slot_booking'; intent='booking_slot'; }\nelse if (decision.action==='human_handoff') { target='handoff'; intent='human_handoff'; }\nelse if (decision.action==='cancel_appointment' && (decision.appointment_id||cancellation?.[1])) { target='cancel'; intent='cancel_appointment'; appointment_id=String(decision.appointment_id||cancellation[1]).trim(); }\nelse if (decision.action==='booking_start') { target='booking_start'; intent='booking'; }\nelse if (decision.action==='my_appointments') { target='appointments'; intent='my_appointments'; }\nelse if (decision.action==='services') { target='services'; intent='services'; }\nconst reply=(decision.action==='info'||decision.action==='menu') && String(decision.reply||'').trim() ? String(decision.reply).trim() : null;\nreturn [{json:{...request,conversation_state:active?state:null,target,intent,appointment_id,resolved_date,agent_reply:reply,agent_action:decision.action}}];"
+      }
+    },
+    {
+      "id": "if-handoff",
+      "name": "Route: Handoff",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        740,
+        -350
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.target }}",
+              "rightValue": "handoff",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "if-cancel",
+      "name": "Route: Cancellation",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        980,
+        -250
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.target }}",
+              "rightValue": "cancel",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "if-service",
+      "name": "Route: Service Selection",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1220,
+        -150
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.target }}",
+              "rightValue": "service_select",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "if-date",
+      "name": "Route: Date and Slots",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1460,
+        -50
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.target }}",
+              "rightValue": "date_slots",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "if-slot",
+      "name": "Route: Slot Booking",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1700,
+        50
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.target }}",
+              "rightValue": "slot_booking",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "if-start",
+      "name": "Route: Booking Start",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1940,
+        150
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.target }}",
+              "rightValue": "booking_start",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "if-appts",
+      "name": "Route: Appointments",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2180,
+        250
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.target }}",
+              "rightValue": "appointments",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "if-services",
+      "name": "Route: Services",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2420,
+        350
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.target }}",
+              "rightValue": "services",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "if-notice",
+      "name": "Route: Handoff Notice",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2660,
+        450
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.target }}",
+              "rightValue": "handoff_notice",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "exec-handoff",
+      "name": "Run Human Handoff",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        980,
+        -430
+      ],
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "ZSd1eALJsZRytxhB",
+          "mode": "list",
+          "cachedResultName": "08 - Human Handoff"
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      }
+    },
+    {
+      "id": "exec-cancel",
+      "name": "Run Cancel Appointment",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        1220,
+        -330
+      ],
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "trpfmsBeqAKJ9KYV",
+          "mode": "list",
+          "cachedResultName": "06 - Cancel Appointment"
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      }
+    },
+    {
+      "id": "exec-service",
+      "name": "Run Select Booking Service",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        1460,
+        -230
+      ],
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "5RGX45JV3x2Gcz3P",
+          "mode": "list",
+          "cachedResultName": "10 - Select Booking Service"
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      }
+    },
+    {
+      "id": "exec-date",
+      "name": "Run Date and Slots",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        1700,
+        -130
+      ],
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "6ErCt7TXM1KE8Wyc",
+          "mode": "list",
+          "cachedResultName": "11 - Select Booking Date and Find Slots"
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      }
+    },
+    {
+      "id": "exec-slot",
+      "name": "Run Slot and Create Booking",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        1940,
+        -30
+      ],
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "4k7RSSscuq3Ibo90",
+          "mode": "list",
+          "cachedResultName": "12 - Select Slot and Create Booking"
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      }
+    },
+    {
+      "id": "exec-start",
+      "name": "Run Start Booking",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        2180,
+        70
+      ],
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "irow9TFGztSkTYYx",
+          "mode": "list",
+          "cachedResultName": "09 - Start Booking Conversation"
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      }
+    },
+    {
+      "id": "exec-appts",
+      "name": "Run My Appointments",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        2420,
+        170
+      ],
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "6zogmJ0K6Y1Y2CuJ",
+          "mode": "list",
+          "cachedResultName": "05 - My Appointments"
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      }
+    },
+    {
+      "id": "exec-services",
+      "name": "Run Clinic Services",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        2660,
+        270
+      ],
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "Z0Sc8AtFXTdKm1tT",
+          "mode": "list",
+          "cachedResultName": "02 - Clinic Services"
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      }
+    },
+    {
+      "id": "handoff-notice",
+      "name": "Return Handoff Notice",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2900,
+        370
+      ],
+      "parameters": {
+        "jsCode": "return [{json:{intent:'human_handoff',handoff:true,reply:'محادثتك محوّلة بالفعل إلى موظف الاستقبال. سنرد عليك في أقرب وقت.'}}];"
+      }
+    },
+    {
+      "id": "return-menu",
+      "name": "Return Main Menu",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2900,
+        520
+      ],
+      "parameters": {
+        "jsCode": "const menu=['🦷 *أهلًا بك في عيادة رواق لطب الأسنان*','','نساعدك في حجز المواعيد ومتابعتها وخدمات طب الأسنان.','','*اختر الخدمة المطلوبة:*','','1️⃣ حجز موعد','2️⃣ مواعيدي','3️⃣ تعديل أو إلغاء موعد','4️⃣ الخدمات والأسعار','5️⃣ التحدث مع موظف الاستقبال','','_أرسل رقم الخيار فقط._'].join('\\n');\nconst agentReply=String($json.agent_reply||'').trim();\nconst reply=$json.agent_action==='info' && agentReply ? agentReply : menu;\nreturn [{json:{intent:$json.agent_action==='info'?'info':'main_menu',reply}}];"
+      }
+    },
+    {
+      "id": "210cf8d4-acb3-464b-8398-b987dd330157",
+      "name": "Detect Urgent or Human",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const request=$('When Executed by Another Workflow').first().json;\nconst normalize=value=>String(value??'').normalize('NFKC').replace(/[\\u064b-\\u065f\\u0670\\u0640]/g,'').replace(/[أإآٱ]/g,'ا').replace(/ى/g,'ي').replace(/ة/g,'ه').toLowerCase().replace(/\\s+/g,' ').trim();\nconst text=normalize(request.text);\nconst urgent=/(نزيف|(?:حاله )?(?:طوارئ|طارئه?)|صعوبه (?:في )?التنفس|ضيق (?:في )?التنفس|لا (?:استطيع|اقدر) التنفس|فاقد الوعي|اغماء|تورم|(?:الم|وجع) شديد|الم لا يحتمل|حادث|اصابه خطيره)/.test(text);\nconst rejectsHuman=/\\bلا\\s+(?:اريد|ابي|ابغي)\\s+(?:موظف|انسان|استقبال|احد)\\b/.test(text);\nconst human=!rejectsHuman&&/(?:اريد|ابي|ابغي|احتاج|حولني|كلمني|اكلم|تواصل).{0,20}(?:موظف|انسان|الاستقبال|شخص|احد)|(?:موظف|الاستقبال|خدمه العملاء)/.test(text);\nif(urgent||human)return [{json:{...request,priority:true,target:'handoff',intent:urgent?'emergency':'human_handoff',handoff:true,reply:urgent?'تم تحويلك فورًا إلى موظف الاستقبال. إذا كانت الحالة خطيرة فاتصل بالطوارئ.':'تم تحويلك إلى موظف الاستقبال.'}}];\nconst rows=$input.all().map(item=>item.json);\nreturn rows.length?rows.map(row=>({json:{...row,priority:false}})):[{json:{priority:false}}];"
+      }
+    },
+    {
+      "id": "a76165fb-7c3e-461b-bac0-bc5bda4d34a0",
+      "name": "Urgent or Human?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.priority }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "When Executed by Another Workflow": {
+      "main": [
+        [
+          {
+            "node": "Get Conversation State",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Conversation State": {
+      "main": [
+        [
+          {
+            "node": "Detect Urgent or Human",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route: Handoff": {
+      "main": [
+        [
+          {
+            "node": "Run Human Handoff",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Route: Cancellation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route: Cancellation": {
+      "main": [
+        [
+          {
+            "node": "Run Cancel Appointment",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Route: Service Selection",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route: Service Selection": {
+      "main": [
+        [
+          {
+            "node": "Run Select Booking Service",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Route: Date and Slots",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route: Date and Slots": {
+      "main": [
+        [
+          {
+            "node": "Run Date and Slots",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Route: Slot Booking",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route: Slot Booking": {
+      "main": [
+        [
+          {
+            "node": "Run Slot and Create Booking",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Route: Booking Start",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route: Booking Start": {
+      "main": [
+        [
+          {
+            "node": "Run Start Booking",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Route: Appointments",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route: Appointments": {
+      "main": [
+        [
+          {
+            "node": "Run My Appointments",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Route: Services",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route: Services": {
+      "main": [
+        [
+          {
+            "node": "Run Clinic Services",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Route: Handoff Notice",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route: Handoff Notice": {
+      "main": [
+        [
+          {
+            "node": "Return Handoff Notice",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Main Menu",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Classify Stateful Route": {
+      "main": [
+        [
+          {
+            "node": "Route: Handoff",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Clinic AI Context": {
+      "main": [
+        [
+          {
+            "node": "Clinic AI Agent (OpenRouter)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Clinic AI Agent (OpenRouter)": {
+      "main": [
+        [
+          {
+            "node": "Classify Stateful Route",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Detect Urgent or Human": {
+      "main": [
+        [
+          {
+            "node": "Urgent or Human?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Urgent or Human?": {
+      "main": [
+        [
+          {
+            "node": "Route: Handoff",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Prepare Clinic AI Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "saveManualExecutions": true,
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "none",
+    "executionOrder": "v1"
+  }
+}

@@ -1,0 +1,434 @@
+{
+  "name": "11 - Select Booking Date and Find Slots",
+  "nodes": [
+    {
+      "id": "f1fa3709-4b6a-4c89-9af7-3153b91db6ff",
+      "name": "When Executed by Another Workflow",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "inputSource": "passthrough"
+      }
+    },
+    {
+      "id": "9f9309cf-cb96-4c56-a52d-31a8be48b9f2",
+      "name": "Validate Booking Date",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Shared deterministic date contract. Never trust an AI date without source agreement.\nfunction normalizeDateText(value) {\n return String(value??'').normalize('NFKC').replace(/[\\u064b-\\u065f\\u0670\\u0640]/g,'').replace(/[أإآٱ]/g,'ا').replace(/ى/g,'ي').replace(/[٠-٩]/g,c=>String(c.charCodeAt(0)-1632)).replace(/[۰-۹]/g,c=>String(c.charCodeAt(0)-1776)).toLowerCase().replace(/\\s+/g,' ').trim();\n}\nfunction riyadhDate(now) {\n const parts=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Riyadh',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(now);\n const get=k=>parts.find(p=>p.type===k).value;\n return `${get('year')}-${get('month')}-${get('day')}`;\n}\nfunction validCalendarISO(value) {\n if(typeof value!=='string'||!/^\\d{4}-\\d{2}-\\d{2}$/.test(value))return false;\n const [y,m,d]=value.split('-').map(Number);if(y<1900||m<1||m>12||d<1)return false;\n const date=new Date(Date.UTC(y,m-1,d));return date.getUTCFullYear()===y&&date.getUTCMonth()===m-1&&date.getUTCDate()===d;\n}\nfunction resolveBookingDate(value,now=new Date()) {\n const today=riyadhDate(now),[y,m]=today.split('-').map(Number);\n let text=normalizeDateText(value).replace(/[.!؟?،]+$/g,'').trim();\n // Allow conversational wrappers, not arbitrary extraction from negated/ambiguous prose.\n text=text.replace(/^(?:(?:انا )?(?:ابغي|ابي|اريد|اود|ممكن|لو سمحت|من فضلك)\\s+)?(?:(?:احجز|حجز|موعد|يكون الموعد|الموعد|تاريخ الموعد)\\s+)*(?:في\\s+)?/,'').replace(/\\s+(?:لو سمحت|من فضلك)$/,'').trim();\n let candidate=null,match;\n const iso=(yy,mm,dd)=>`${String(yy).padStart(4,'0')}-${String(mm).padStart(2,'0')}-${String(dd).padStart(2,'0')}`;\n const add=days=>{const d=new Date(today+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+days);return d.toISOString().slice(0,10);};\n if((match=text.match(/^(?:يوم\\s+)?(\\d{4})-(\\d{2})-(\\d{2})$/))) candidate=iso(+match[1],+match[2],+match[3]);\n else if((match=text.match(/^(?:يوم\\s+)?(\\d{1,2})[/-](\\d{1,2})(?:[/-](\\d{4}))?$/)))candidate=iso(match[3]?+match[3]:y,+match[2],+match[1]);\n else if((match=text.match(/^(?:يوم\\s+)?(\\d{1,2})$/)))candidate=iso(y,m,+match[1]);\n else if(/^(?:يوم )?اليوم$/.test(text))candidate=today;\n else if(/^(?:يوم )?(?:غد|غدا|بكره|بكرة|tomorrow)$/.test(text))candidate=add(1);\n else if(/^بعد (?:غد|غدا|بكره|بكرة|يومين)$/.test(text))candidate=add(2);\n else if(/^بعد اسبوع$/.test(text))candidate=add(7);\n else {\n  const days=['الاحد','الاثنين','الثلاثاء','الاربعاء','الخميس','الجمعه','السبت'];\n  const dayText=text.replace(/^يوم\\s+/,'').replace(/\\s+(?:القادم|الجاي|الاتي)$/,'').replace(/ة/g,'ه');\n  const index=days.indexOf(dayText);\n  if(index>=0){const current=new Date(today+'T00:00:00Z').getUTCDay();candidate=add((index-current+7)%7||7);}\n }\n return candidate&&validCalendarISO(candidate)&&candidate>=today?candidate:null;\n}\n\nconst request=$json,state=request.conversation_state,now=new Date();\nlet context={};try{context=typeof state?.context_json==='string'?JSON.parse(state.context_json||'{}'):(state?.context_json||{});}catch(_){}\nconst finalDate=resolveBookingDate(request.text,now);\nconst expiry=state?.expires_at;\nconst live=expiry==null||(typeof expiry==='string'&&expiry.trim()!==''&&Number.isFinite(new Date(expiry).getTime())&&new Date(expiry)>now);\nconst valid=!!(request.phone&&state?.stage==='awaiting_date'&&!state.human_handoff&&live&&context?.service_id&&finalDate);\nif(!valid)return [{json:{valid:false,resolved_date:null,reply:'*حدد تاريخ الموعد*\\n\\nأرسل يومًا واضحًا مثل: الأحد القادم، بعد غد، أو 20/9.\\nإذا كنت تقصد شهرًا آخر، اذكر اليوم والشهر. لا يمكن اختيار تاريخ مضى.'}}];\nreturn [{json:{valid:true,phone:request.phone,service_id:context.service_id,requested_date:finalDate,resolved_date:finalDate,stage:'awaiting_slot',context_json:JSON.stringify({...context,requested_date:finalDate,date_selected_at:now.toISOString()}),human_handoff:false,expires_at:new Date(now.getTime()+30*60*1000).toISOString(),updated_at:now.toISOString()}}];\n"
+      }
+    },
+    {
+      "id": "e2ad75a7-f654-4a9c-b808-786ca65b88ea",
+      "name": "Date Is Valid",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        480,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "c523c735-124f-42a9-8b16-fb2dfa29ae7c",
+      "name": "Save Date State",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        720,
+        -100
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "upsert",
+        "dataTableId": {
+          "__rl": true,
+          "value": "azHVrl75dsESFmzv",
+          "mode": "list",
+          "cachedResultName": "clinic_conversation_state"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "phone",
+              "condition": "eq",
+              "keyValue": "={{ $json.phone }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "phone": "={{ $json.phone }}",
+            "stage": "={{ $json.stage }}",
+            "context_json": "={{ $json.context_json }}",
+            "human_handoff": "={{ $json.human_handoff }}",
+            "expires_at": "={{ $json.expires_at }}",
+            "updated_at": "={{ $json.updated_at }}"
+          },
+          "schema": [
+            {
+              "id": "phone",
+              "displayName": "phone",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "stage",
+              "displayName": "stage",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "context_json",
+              "displayName": "context_json",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "human_handoff",
+              "displayName": "human_handoff",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "boolean",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "expires_at",
+              "displayName": "expires_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "date",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "updated_at",
+              "displayName": "updated_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "date",
+              "canBeUsedToMatch": true
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "a5abce23-0a0c-46ec-b5de-8e7833047fb4",
+      "name": "Find Available Slots",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        980,
+        -100
+      ],
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "LdEhMfpFtEITFY5Q",
+          "mode": "list",
+          "cachedResultName": "03 - Find Appointment Slots"
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      }
+    },
+    {
+      "id": "3982e8fe-cd7c-496f-8a4f-6b6676c36a26",
+      "name": "Prepare Slots State",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1240,
+        -100
+      ],
+      "parameters": {
+        "jsCode": "const result=$json; const base=$('Validate Booking Date').first().json; const slots=Array.isArray(result.slots)?result.slots:[]; const context=JSON.parse(base.context_json||'{}'); const stage=slots.length?'awaiting_slot':'awaiting_date'; const reply=slots.length?`${result.reply}\\n\\nاختر رقم الموعد فقط.`:'*لا توجد مواعيد متاحة في هذا اليوم*\\n\\nاختر يومًا آخر، مثل الأحد القادم أو بعد غد، أو اذكر اليوم والشهر.'; return [{json:{intent:'booking_date',stage,reply,slots,phone:base.phone,context_json:JSON.stringify({...context,slots}),human_handoff:false,expires_at:base.expires_at,updated_at:new Date().toISOString()}}];"
+      }
+    },
+    {
+      "id": "5198cb5d-1ddc-40fb-b3d4-3730e2ee428f",
+      "name": "Save Available Slots",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1500,
+        -100
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "upsert",
+        "dataTableId": {
+          "__rl": true,
+          "value": "azHVrl75dsESFmzv",
+          "mode": "list",
+          "cachedResultName": "clinic_conversation_state"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "phone",
+              "condition": "eq",
+              "keyValue": "={{ $json.phone }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "phone": "={{ $json.phone }}",
+            "stage": "={{ $json.stage }}",
+            "context_json": "={{ $json.context_json }}",
+            "human_handoff": "={{ $json.human_handoff }}",
+            "expires_at": "={{ $json.expires_at }}",
+            "updated_at": "={{ $json.updated_at }}"
+          },
+          "schema": [
+            {
+              "id": "phone",
+              "displayName": "phone",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "stage",
+              "displayName": "stage",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "context_json",
+              "displayName": "context_json",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "human_handoff",
+              "displayName": "human_handoff",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "boolean",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "expires_at",
+              "displayName": "expires_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "date",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "updated_at",
+              "displayName": "updated_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "date",
+              "canBeUsedToMatch": true
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "a5e14c0b-2ab2-4886-bdd3-d7889a37b719",
+      "name": "Return Slots Reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1760,
+        -100
+      ],
+      "parameters": {
+        "jsCode": "const source=$('Prepare Slots State').first().json; return [{json:{intent:source.intent,stage:source.stage,reply:source.reply,slots:source.slots}}];"
+      }
+    },
+    {
+      "id": "c3172df0-56fe-454c-9658-a456e75dddb3",
+      "name": "Return Invalid Date",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        120
+      ],
+      "parameters": {
+        "jsCode": "return [{json:{intent:'booking_date',valid:false,reply:$json.reply}}];"
+      }
+    },
+    {
+      "id": "restore-date-request",
+      "name": "Restore Date Slot Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        900,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const v=$('Validate Booking Date').first().json; return [{json:{phone:v.phone,service_id:v.service_id,requested_date:v.requested_date}}];"
+      }
+    }
+  ],
+  "connections": {
+    "When Executed by Another Workflow": {
+      "main": [
+        [
+          {
+            "node": "Validate Booking Date",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Booking Date": {
+      "main": [
+        [
+          {
+            "node": "Date Is Valid",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Date Is Valid": {
+      "main": [
+        [
+          {
+            "node": "Save Date State",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Invalid Date",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Date State": {
+      "main": [
+        [
+          {
+            "node": "Restore Date Slot Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find Available Slots": {
+      "main": [
+        [
+          {
+            "node": "Prepare Slots State",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Slots State": {
+      "main": [
+        [
+          {
+            "node": "Save Available Slots",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Available Slots": {
+      "main": [
+        [
+          {
+            "node": "Return Slots Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Restore Date Slot Request": {
+      "main": [
+        [
+          {
+            "node": "Find Available Slots",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "saveManualExecutions": true,
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "none",
+    "executionOrder": "v1"
+  }
+}

@@ -1,0 +1,21 @@
+services:
+  slot-lock:
+    build: .
+    container_name: clinic-n8n-test-slot-lock
+    restart: unless-stopped
+    environment:
+      PORT: "3000"
+      RESERVATION_TTL_SECONDS: "300"
+      LOCK_DIR: /data/locks
+    volumes:
+      - slot_locks:/data/locks
+    networks:
+      - clinic_internal
+
+networks:
+  clinic_internal:
+    external: true
+    name: wa-booking_internal
+
+volumes:
+  slot_locks:
